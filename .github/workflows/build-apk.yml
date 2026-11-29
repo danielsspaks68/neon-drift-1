@@ -40,6 +40,8 @@ jobs:
         run: |
           npx cap init "Neon Drift" com.yourname.neondrift --web-dir www
           npx cap add android
+          npm install --save-dev @capacitor/assets
+          npx capacitor-assets generate --android --assetPath assets
           npx cap sync android
 
       - name: Build the APK
