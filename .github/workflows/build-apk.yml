@@ -1,0 +1,844 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Neon Drift</title>
+<style>
+html, body { box-sizing: border-box; margin: 0; }
+[hidden] { display: none !important; }
+:root { padding-top: env(safe-area-inset-top, 0px); padding-bottom: env(safe-area-inset-bottom, 0px); }
+</style>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="theme-color" content="#07060f">
+<style>
+/* Layout: HUD strip on top, framed 3D playfield fills the rest. The main menu is an overlay:
+   title at the top, the selected ship turning in the open middle, ship picker along the bottom.
+   Deliberately single-look: a dark neon arcade screen. */
+:root {
+  --bg: #07060f;
+  --panel: #0e0c1d;
+  --fg: #eaf6ff;
+  --dim: #8089ad;
+  --cyan: #2ef2ff;
+  --magenta: #ff2e9a;
+  --amber: #ffc247;
+  --acc: #2ef2ff;
+  --line: rgba(46, 242, 255, 0.16);
+  --font: "Chakra Petch", "Trebuchet MS", system-ui, sans-serif;
+  color-scheme: dark;
+}
+html, body { height: 100%; }
+body {
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--font);
+  padding-block: 12px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow: hidden;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.hud {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: end;
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+}
+.stat { display: flex; flex-direction: column; min-width: 0; }
+.stat.right { align-items: flex-end; }
+.label { font-size: 0.68rem; letter-spacing: 0.16em; text-transform: uppercase; color: var(--dim); font-weight: 600; }
+.value { font-size: 1.55rem; font-weight: 700; line-height: 1.1; }
+.value.small { font-size: 1.05rem; color: var(--amber); }
+.mult { font-size: 1.2rem; font-weight: 700; color: var(--amber); min-width: 3ch; text-align: center; }
+.mult.off { color: var(--dim); }
+.field {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  overflow: hidden;
+  background: var(--panel);
+  touch-action: none;
+}
+canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+.fl {
+  position: absolute;
+  pointer-events: none;
+  font-weight: 700;
+  font-size: 0.9rem;
+  white-space: nowrap;
+  transform: translate(-50%, -50%);
+  text-shadow: 0 0 10px currentColor;
+  animation: rise 0.9s ease-out forwards;
+}
+@keyframes rise { from { opacity: 1; margin-top: 0; } to { opacity: 0; margin-top: -38px; } }
+.overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 24px;
+  text-align: center;
+  background: rgba(7, 6, 15, 0.78);
+}
+.overlay h1 {
+  margin: 0;
+  font-size: clamp(2.2rem, 11vw, 3.4rem);
+  line-height: 1;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  text-wrap: balance;
+  color: var(--cyan);
+  text-shadow: 0 0 18px rgba(46, 242, 255, 0.55);
+}
+.overlay h1 span { color: var(--magenta); text-shadow: 0 0 18px rgba(255, 46, 154, 0.6); }
+.overlay p { margin: 0; max-width: 30ch; color: var(--dim); line-height: 1.45; font-size: 0.98rem; }
+.final { font-size: 3rem; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
+.tag { font-size: 0.78rem; letter-spacing: 0.16em; text-transform: uppercase; color: var(--amber); font-weight: 700; min-height: 1em; }
+.err { color: var(--magenta); font-weight: 600; }
+
+/* main menu */
+.overlay.menu {
+  justify-content: space-between;
+  gap: 8px;
+  padding: 16px 16px 14px;
+  overflow-y: auto;
+  background: linear-gradient(to bottom,
+    rgba(7, 6, 15, 0.92) 0, rgba(7, 6, 15, 0.4) 24%, rgba(7, 6, 15, 0) 38%,
+    rgba(7, 6, 15, 0) 46%, rgba(7, 6, 15, 0.9) 66%);
+}
+.menu .top { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.menu h1 { font-size: clamp(1.9rem, 9vw, 2.8rem); }
+.menu .top p { font-size: 0.85rem; max-width: 34ch; }
+.swipe { flex: 1; min-height: 70px; width: 100%; touch-action: none; }
+.picker { width: 100%; max-width: 380px; display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.pick-row { display: grid; grid-template-columns: 48px 1fr 48px; align-items: center; width: 100%; gap: 8px; }
+.pick-name { display: flex; flex-direction: column; align-items: center; min-width: 0; }
+.cname {
+  font-size: 1.6rem; font-weight: 700; line-height: 1.1;
+  color: var(--acc); text-transform: uppercase; letter-spacing: 0.08em;
+  text-shadow: 0 0 14px var(--acc);
+}
+.crole { font-size: 0.7rem; letter-spacing: 0.16em; text-transform: uppercase; color: var(--dim); }
+.dots { display: flex; gap: 8px; }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: rgba(255, 255, 255, 0.16); }
+.dot.on { background: var(--acc); box-shadow: 0 0 8px var(--acc); }
+.stats { display: grid; grid-template-columns: auto 1fr; gap: 5px 14px; width: 100%; max-width: 270px; align-items: center; }
+.sl { font-size: 0.66rem; letter-spacing: 0.12em; text-transform: uppercase; color: var(--dim); font-weight: 600; text-align: left; }
+.pips { display: flex; gap: 4px; }
+.pip { flex: 1; height: 6px; border-radius: 2px; background: rgba(255, 255, 255, 0.1); }
+.pip.on { background: var(--acc); box-shadow: 0 0 8px var(--acc); }
+.overlay .trait { color: var(--fg); opacity: 0.85; font-size: 0.84rem; line-height: 1.3; min-height: 2.6em; max-width: 34ch; }
+.actions { display: flex; gap: 10px; align-items: center; }
+
+button {
+  font: inherit;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--bg);
+  background: var(--cyan);
+  border: 0;
+  border-radius: 10px;
+  min-height: 52px;
+  padding: 0 34px;
+  box-shadow: 0 0 22px rgba(46, 242, 255, 0.4);
+  cursor: pointer;
+}
+button:active { transform: translateY(1px); }
+button:focus-visible { outline: 2px solid var(--fg); outline-offset: 3px; }
+button:disabled { opacity: 0.4; cursor: default; }
+.ghost, .arrow, .mute {
+  background: transparent;
+  color: var(--fg);
+  border: 1px solid var(--line);
+  box-shadow: none;
+}
+.arrow { min-height: 48px; width: 48px; padding: 0; font-size: 1.5rem; letter-spacing: 0; }
+.mute { min-height: 44px; padding: 0 14px; font-size: 0.7rem; color: var(--dim); }
+#playBtn { box-shadow: 0 0 22px var(--acc); background: var(--acc); }
+.hint { font-size: 0.7rem; letter-spacing: 0.12em; text-transform: uppercase; color: var(--dim); text-align: center; }
+@media (prefers-reduced-motion: reduce) { .fl { animation-duration: 0.01s; } }
+</style>
+
+<div class="hud">
+  <div class="stat"><span class="label">Score</span><span class="value" id="score">0</span></div>
+  <div class="mult off" id="mult">x1</div>
+  <div class="stat right"><span class="label">Best</span><span class="value small" id="best">0</span></div>
+</div>
+
+<div class="field" id="field">
+  <canvas id="cv" aria-label="Neon Drift 3D playfield"></canvas>
+
+  <div class="overlay menu" id="start">
+    <div class="top">
+      <h1>Neon <span>Drift</span></h1>
+      <p>Drag to steer. Dodge walls, grab orbs, and skim past walls for drift bonuses.</p>
+      <p class="err" id="glErr" hidden>3D graphics are not available in this browser.</p>
+    </div>
+    <div class="swipe" id="swipe" aria-hidden="true"></div>
+    <div class="picker">
+      <div class="pick-row">
+        <button class="arrow" id="prevBtn" type="button" aria-label="Previous ship">&lsaquo;</button>
+        <div class="pick-name"><span class="cname" id="cname"></span><span class="crole" id="crole"></span></div>
+        <button class="arrow" id="nextBtn" type="button" aria-label="Next ship">&rsaquo;</button>
+      </div>
+      <div class="dots" id="dots"></div>
+      <div class="stats" id="statsBox"></div>
+      <p class="trait" id="ctrait"></p>
+      <div class="actions">
+        <button id="playBtn" type="button">Play</button>
+        <button class="mute" id="muteBtn" type="button">Sound on</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="overlay" id="over" hidden>
+    <div class="label">Crashed</div>
+    <div class="final" id="finalScore">0</div>
+    <div class="tag" id="newBest"></div>
+    <p id="finalNote"></p>
+    <button id="againBtn" type="button">Play again</button>
+    <button class="ghost" id="changeBtn" type="button">Change ship</button>
+  </div>
+</div>
+<div class="hint">Drag anywhere to steer &middot; Arrow keys on a keyboard</div>
+
+<script src="three.min.js"></script>
+<script>
+(function () {
+  var cv = document.getElementById('cv');
+  var field = document.getElementById('field');
+  var elScore = document.getElementById('score');
+  var elBest = document.getElementById('best');
+  var elMult = document.getElementById('mult');
+  var elStart = document.getElementById('start');
+  var elOver = document.getElementById('over');
+  var elFinal = document.getElementById('finalScore');
+  var elNewBest = document.getElementById('newBest');
+  var elNote = document.getElementById('finalNote');
+  var muteBtn = document.getElementById('muteBtn');
+  var elGlErr = document.getElementById('glErr');
+  var playBtn = document.getElementById('playBtn');
+
+  function clamp(v, a, b) { return v < a ? a : (v > b ? b : v); }
+
+  var cs = getComputedStyle(document.documentElement);
+  function tok(n) { return cs.getPropertyValue(n).trim(); }
+  var COL = { cyan: tok('--cyan'), magenta: tok('--magenta'), amber: tok('--amber'), panel: tok('--panel') };
+
+  // ---- characters ----
+  // steer: how quickly the ship follows your finger; keySpd: keyboard speed; r: hitbox radius;
+  // reach: extra orb pickup distance; driftWin: how close a skim must be to count; driftMul: drift point multiplier.
+  var CHARS = [
+    { name: 'Comet', role: 'All-rounder', color: '#2ef2ff', steer: 14, keySpd: 12, r: 0.62, reach: 0.35, driftWin: 1.45, driftMul: 1,
+      stats: [3, 3, 3, 3], trait: 'Balanced in every way. A good ship to learn the track with.' },
+    { name: 'Viper', role: 'Nimble', color: '#7dff6b', steer: 22, keySpd: 16, r: 0.5, reach: 0.15, driftWin: 1.3, driftMul: 1,
+      stats: [5, 5, 1, 2], trait: 'Razor handling and a tiny hitbox, but you have to nearly touch orbs to grab them.' },
+    { name: 'Titan', role: 'Magnet', color: '#a77bff', steer: 9, keySpd: 9, r: 0.82, reach: 1.5, driftWin: 1.45, driftMul: 1,
+      stats: [1, 1, 5, 3], trait: 'Slow to turn and easy to hit, but it pulls in orbs from far away.' },
+    { name: 'Phantom', role: 'Drifter', color: '#cfe8ff', steer: 16, keySpd: 13, r: 0.62, reach: 0.35, driftWin: 2.6, driftMul: 1.6,
+      stats: [4, 3, 3, 5], trait: 'A wide drift window and 1.6x drift points. Skim the walls for big scores.' }
+  ];
+  var STAT_LABELS = ['Handling', 'Compact', 'Orb reach', 'Drift'];
+  var idx = 0;
+  try {
+    var si = parseInt(localStorage.getItem('neon-drift-ship') || '0', 10);
+    if (si >= 0 && si < CHARS.length) idx = si;
+  } catch (e) {}
+  var cur = CHARS[idx];
+
+  // ---- renderer / scene ----
+  var renderer = null;
+  if (!window.THREE) {
+    elGlErr.hidden = false; playBtn.disabled = true;
+    return;
+  }
+  try {
+    renderer = new THREE.WebGLRenderer({ canvas: cv, antialias: true });
+  } catch (e) {
+    elGlErr.hidden = false; playBtn.disabled = true;
+    return;
+  }
+  var W = 300, H = 500;
+  var scene = new THREE.Scene();
+  var fogCol = new THREE.Color(COL.panel);
+  scene.background = fogCol;
+  scene.fog = new THREE.Fog(fogCol, 35, 105);
+  var camera = new THREE.PerspectiveCamera(70, 0.6, 0.1, 200);
+  var camZ = 12, camY = 6, menuZ = 6, menuY = 2;
+
+  var HALF = 6;            // half width of the track
+  var SPAWN_Z = -95;
+  function lim() { return HALF - Math.max(0.7, cur.r); }
+
+  function resize() {
+    var r = field.getBoundingClientRect();
+    W = Math.max(120, r.width); H = Math.max(160, r.height);
+    renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+    renderer.setSize(W, H, false);
+    camera.aspect = W / H;
+    // pull the camera back on narrow screens so the whole track stays in view
+    camZ = clamp(7.6 / (0.7 * camera.aspect), 10, 23);
+    camY = 5 + (camZ - 10) * 0.42;
+    menuZ = clamp(5 / (0.7 * camera.aspect), 6.5, 15);
+    menuY = 2 + (menuZ - 6.5) * 0.22;
+    camera.updateProjectionMatrix();
+  }
+  if (window.ResizeObserver) { new ResizeObserver(resize).observe(field); }
+  window.addEventListener('resize', resize);
+  resize();
+
+  // floor
+  var floor = new THREE.Mesh(
+    new THREE.PlaneGeometry(HALF * 2, 260),
+    new THREE.MeshBasicMaterial({ color: 0x131029 })
+  );
+  floor.rotation.x = -Math.PI / 2;
+  floor.position.set(0, -0.02, -110);
+  scene.add(floor);
+
+  function lineMat(hex, op) { return new THREE.LineBasicMaterial({ color: hex, transparent: true, opacity: op }); }
+
+  // scrolling cross lines
+  var SPACING = 4;
+  var crossPts = [];
+  for (var k = 0; k < 34; k++) {
+    crossPts.push(-HALF, 0.01, -k * SPACING, HALF, 0.01, -k * SPACING);
+  }
+  var crossGeo = new THREE.BufferGeometry();
+  crossGeo.setAttribute('position', new THREE.Float32BufferAttribute(crossPts, 3));
+  var crossLines = new THREE.LineSegments(crossGeo, lineMat(0x2ef2ff, 0.32));
+  scene.add(crossLines);
+
+  // rails and lane dividers
+  function longLine(x, hex, op) {
+    var g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute([x, 0.02, -150, x, 0.02, 20], 3));
+    scene.add(new THREE.Line(g, lineMat(hex, op)));
+  }
+  longLine(-HALF, 0x2ef2ff, 0.95);
+  longLine(HALF, 0x2ef2ff, 0.95);
+  longLine(-HALF / 3, 0x2ef2ff, 0.18);
+  longLine(HALF / 3, 0x2ef2ff, 0.18);
+
+  // side pylons that stream past for a sense of speed
+  var PYL = 12;
+  var pylonGroup = new THREE.Group();
+  (function () {
+    var pylonEdgeMats = [lineMat(0xff2e9a, 0.8), lineMat(0x2ef2ff, 0.7)];
+    for (var side = -1; side <= 1; side += 2) {
+      for (var j = 0; j < 12; j++) {
+        var hgt = 2 + ((j * 37 + (side > 0 ? 11 : 0)) % 7);
+        var geo = new THREE.BoxGeometry(1.2, hgt, 1.2);
+        var edges = new THREE.EdgesGeometry(geo);
+        var ls = new THREE.LineSegments(edges, pylonEdgeMats[(j + (side > 0 ? 1 : 0)) % 2]);
+        ls.position.set(side * (HALF + 3), hgt / 2, -j * PYL);
+        pylonGroup.add(ls);
+        geo.dispose();
+      }
+    }
+  })();
+  scene.add(pylonGroup);
+
+  // stars
+  (function () {
+    var n = 160, pos = new Float32Array(n * 3);
+    for (var i = 0; i < n; i++) {
+      pos[i * 3] = (Math.random() - 0.5) * 160;
+      pos[i * 3 + 1] = 8 + Math.random() * 40;
+      pos[i * 3 + 2] = -40 - Math.random() * 100;
+    }
+    var g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    scene.add(new THREE.Points(g, new THREE.PointsMaterial({ color: 0xbfe9ff, size: 0.5, transparent: true, opacity: 0.7, fog: false })));
+  })();
+
+  // ---- ship models ----
+  var ship = new THREE.Group();
+  scene.add(ship);
+  var shipParts = [];
+
+  function part(geo, color, o) {
+    o = o || {};
+    var m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: color }));
+    if (o.rot) m.rotation.set(o.rot[0], o.rot[1], o.rot[2]);
+    if (o.sc) m.scale.set(o.sc[0], o.sc[1], o.sc[2]);
+    if (o.pos) m.position.set(o.pos[0], o.pos[1], o.pos[2]);
+    ship.add(m); shipParts.push(m);
+    if (!o.noEdge) {
+      var e = new THREE.LineSegments(new THREE.EdgesGeometry(geo), new THREE.LineBasicMaterial({ color: 0xffffff }));
+      e.rotation.copy(m.rotation); e.scale.copy(m.scale); e.position.copy(m.position);
+      ship.add(e); shipParts.push(e);
+    }
+  }
+  var HP = Math.PI / 2;
+
+  function buildShip() {
+    var i, p;
+    for (i = 0; i < shipParts.length; i++) {
+      p = shipParts[i];
+      ship.remove(p);
+      if (p.geometry) p.geometry.dispose();
+      if (p.material) p.material.dispose();
+    }
+    shipParts = [];
+    var c = new THREE.Color(cur.color).getHex();
+    if (cur.name === 'Comet') {
+      part(new THREE.ConeGeometry(0.75, 2.2, 3), c, { rot: [-HP, 0, 0], sc: [1, 1, 0.35] });
+    } else if (cur.name === 'Viper') {
+      part(new THREE.ConeGeometry(0.4, 3, 4), c, { rot: [-HP, 0, Math.PI / 4], sc: [1, 1, 0.5] });
+      part(new THREE.BoxGeometry(1.3, 0.06, 0.5), c, { pos: [0.75, 0, 0.7], rot: [0, -0.5, 0] });
+      part(new THREE.BoxGeometry(1.3, 0.06, 0.5), c, { pos: [-0.75, 0, 0.7], rot: [0, 0.5, 0] });
+    } else if (cur.name === 'Titan') {
+      part(new THREE.BoxGeometry(1.5, 0.55, 1.9), c, { pos: [0, 0.05, 0.2] });
+      part(new THREE.ConeGeometry(0.75, 1.1, 4), c, { rot: [-HP, 0, Math.PI / 4], pos: [0, 0.05, -1.25], sc: [1, 1, 0.7] });
+      part(new THREE.CylinderGeometry(0.28, 0.28, 1.6, 8), c, { rot: [HP, 0, 0], pos: [1.05, 0, 0.5] });
+      part(new THREE.CylinderGeometry(0.28, 0.28, 1.6, 8), c, { rot: [HP, 0, 0], pos: [-1.05, 0, 0.5] });
+    } else {
+      part(new THREE.OctahedronGeometry(1, 0), c, { sc: [1.1, 0.32, 1.8] });
+      part(new THREE.TorusGeometry(1.2, 0.05, 6, 28), c, { rot: [HP, 0, 0], pos: [0, 0, 0.1], noEdge: true });
+    }
+    var glow = new THREE.Mesh(
+      new THREE.SphereGeometry(1.1, 12, 10),
+      new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: 0.14, blending: THREE.AdditiveBlending, depthWrite: false })
+    );
+    glow.scale.set(1.2, 0.6, 1.6);
+    ship.add(glow); shipParts.push(glow);
+    ship.scale.setScalar(cur.r / 0.62);
+  }
+  ship.position.set(0, 0.45, 0);
+  buildShip();
+
+  // shared materials
+  var wallMat = new THREE.MeshBasicMaterial({ color: COL.magenta });
+  var wallEdgeMat = new THREE.LineBasicMaterial({ color: 0xffd0ea });
+  var orbMat = new THREE.MeshBasicMaterial({ color: COL.amber });
+  var haloMat = new THREE.MeshBasicMaterial({ color: COL.amber, transparent: true, opacity: 0.22, blending: THREE.AdditiveBlending, depthWrite: false });
+  var orbGeo = new THREE.SphereGeometry(0.46, 14, 12);
+  var haloGeo = new THREE.SphereGeometry(0.95, 12, 10);
+
+  // particles (one pooled Points object)
+  var MAXP = 520, pCursor = 0;
+  var pPos = new Float32Array(MAXP * 3), pCol = new Float32Array(MAXP * 3), pVel = new Float32Array(MAXP * 3);
+  var pLife = new Float32Array(MAXP), pMax = new Float32Array(MAXP), pBase = new Float32Array(MAXP * 3);
+  for (var q = 0; q < MAXP; q++) { pPos[q * 3 + 1] = -999; }
+  var pGeo = new THREE.BufferGeometry();
+  var posAttr = new THREE.BufferAttribute(pPos, 3);
+  var colAttr = new THREE.BufferAttribute(pCol, 3);
+  posAttr.setUsage(THREE.DynamicDrawUsage); colAttr.setUsage(THREE.DynamicDrawUsage);
+  pGeo.setAttribute('position', posAttr);
+  pGeo.setAttribute('color', colAttr);
+  var pts = new THREE.Points(pGeo, new THREE.PointsMaterial({ size: 0.42, vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
+  pts.frustumCulled = false;
+  scene.add(pts);
+  var tmpCol = new THREE.Color();
+
+  function emit(x, y, z, vx, vy, vz, life, hex) {
+    var i = pCursor; pCursor = (pCursor + 1) % MAXP;
+    pPos[i * 3] = x; pPos[i * 3 + 1] = y; pPos[i * 3 + 2] = z;
+    pVel[i * 3] = vx; pVel[i * 3 + 1] = vy; pVel[i * 3 + 2] = vz;
+    pLife[i] = life; pMax[i] = life;
+    tmpCol.set(hex);
+    pBase[i * 3] = tmpCol.r; pBase[i * 3 + 1] = tmpCol.g; pBase[i * 3 + 2] = tmpCol.b;
+  }
+  function burst(x, y, z, hex, n, power) {
+    for (var i = 0; i < n; i++) {
+      var a = Math.random() * Math.PI * 2, b = (Math.random() - 0.3) * 1.6, s = (0.3 + Math.random()) * power;
+      emit(x, y, z, Math.cos(a) * s, Math.abs(Math.sin(b)) * s * 0.9 + 1, Math.sin(a) * s, 0.5 + Math.random() * 0.6, hex);
+    }
+  }
+  function updateParticles(dt) {
+    for (var i = 0; i < MAXP; i++) {
+      if (pLife[i] > 0) {
+        pLife[i] -= dt;
+        if (pLife[i] <= 0) { pPos[i * 3 + 1] = -999; pCol[i * 3] = pCol[i * 3 + 1] = pCol[i * 3 + 2] = 0; continue; }
+        pVel[i * 3 + 1] -= 6 * dt;
+        pPos[i * 3] += pVel[i * 3] * dt;
+        pPos[i * 3 + 1] = Math.max(0.05, pPos[i * 3 + 1] + pVel[i * 3 + 1] * dt);
+        pPos[i * 3 + 2] += pVel[i * 3 + 2] * dt;
+        var f = pLife[i] / pMax[i];
+        pCol[i * 3] = pBase[i * 3] * f; pCol[i * 3 + 1] = pBase[i * 3 + 1] * f; pCol[i * 3 + 2] = pBase[i * 3 + 2] * f;
+      }
+    }
+    posAttr.needsUpdate = true; colAttr.needsUpdate = true;
+  }
+
+  // floating score text (DOM, positioned from the 3D point)
+  var projV = new THREE.Vector3();
+  function floater(x, z, text, hex) {
+    projV.set(x, 1.4, z).project(camera);
+    var d = document.createElement('div');
+    d.className = 'fl';
+    d.textContent = text;
+    d.style.color = hex;
+    d.style.left = ((projV.x * 0.5 + 0.5) * W) + 'px';
+    d.style.top = ((-projV.y * 0.5 + 0.5) * H) + 'px';
+    field.appendChild(d);
+    setTimeout(function () { if (d.parentNode) d.parentNode.removeChild(d); }, 950);
+  }
+
+  // ---- storage (best score) ----
+  var best = 0;
+  try { best = parseInt(localStorage.getItem('neon-drift-best') || '0', 10) || 0; } catch (e) {}
+  elBest.textContent = best;
+  function saveBest() { try { localStorage.setItem('neon-drift-best', String(best)); } catch (e) {} }
+
+  // ---- audio ----
+  var actx = null, soundOn = true;
+  function ensureAudio() {
+    try {
+      if (!actx) { actx = new (window.AudioContext || window.webkitAudioContext)(); }
+      if (actx.state === 'suspended') { actx.resume(); }
+    } catch (e) { actx = null; }
+  }
+  function beep(freq, dur, type, vol, slide) {
+    if (!soundOn || !actx) return;
+    try {
+      var o = actx.createOscillator(), g = actx.createGain();
+      o.type = type || 'sine';
+      o.frequency.setValueAtTime(freq, actx.currentTime);
+      if (slide) o.frequency.exponentialRampToValueAtTime(Math.max(30, slide), actx.currentTime + dur);
+      g.gain.setValueAtTime(vol || 0.06, actx.currentTime);
+      g.gain.exponentialRampToValueAtTime(0.0001, actx.currentTime + dur);
+      o.connect(g); g.connect(actx.destination);
+      o.start(); o.stop(actx.currentTime + dur);
+    } catch (e) {}
+  }
+  muteBtn.addEventListener('click', function () {
+    soundOn = !soundOn;
+    muteBtn.textContent = soundOn ? 'Sound on' : 'Sound off';
+  });
+
+  // ---- main menu: ship picker ----
+  var elName = document.getElementById('cname');
+  var elRole = document.getElementById('crole');
+  var elTrait = document.getElementById('ctrait');
+  var elDots = document.getElementById('dots');
+  var elStats = document.getElementById('statsBox');
+
+  (function buildStatRows() {
+    var html = '';
+    for (var i = 0; i < STAT_LABELS.length; i++) {
+      html += '<span class="sl">' + STAT_LABELS[i] + '</span><div class="pips">' +
+        '<span class="pip"></span><span class="pip"></span><span class="pip"></span><span class="pip"></span><span class="pip"></span></div>';
+    }
+    elStats.innerHTML = html;
+    var d = '';
+    for (var j = 0; j < CHARS.length; j++) d += '<span class="dot"></span>';
+    elDots.innerHTML = d;
+  })();
+
+  function renderMenu() {
+    document.getElementById('start').style.setProperty('--acc', cur.color);
+    elName.textContent = cur.name;
+    elRole.textContent = cur.role;
+    elTrait.textContent = cur.trait;
+    var dots = elDots.children, i;
+    for (i = 0; i < dots.length; i++) dots[i].className = 'dot' + (i === idx ? ' on' : '');
+    var pips = elStats.querySelectorAll('.pips');
+    for (i = 0; i < pips.length; i++) {
+      var ps = pips[i].children;
+      for (var j = 0; j < ps.length; j++) ps[j].className = 'pip' + (j < cur.stats[i] ? ' on' : '');
+    }
+  }
+  function selectShip(i, quiet) {
+    idx = (i + CHARS.length) % CHARS.length;
+    cur = CHARS[idx];
+    try { localStorage.setItem('neon-drift-ship', String(idx)); } catch (e) {}
+    buildShip();
+    renderMenu();
+    if (!quiet) { ensureAudio(); beep(440 + idx * 110, 0.08, 'triangle', 0.04); }
+  }
+  renderMenu();
+
+  document.getElementById('prevBtn').addEventListener('click', function () { selectShip(idx - 1); });
+  document.getElementById('nextBtn').addEventListener('click', function () { selectShip(idx + 1); });
+  (function () {
+    var sw = document.getElementById('swipe'), x0 = null;
+    sw.addEventListener('pointerdown', function (e) { x0 = e.clientX; });
+    sw.addEventListener('pointerup', function (e) {
+      if (x0 === null) return;
+      var dx = e.clientX - x0; x0 = null;
+      if (dx > 40) selectShip(idx - 1); else if (dx < -40) selectShip(idx + 1);
+    });
+    sw.addEventListener('pointercancel', function () { x0 = null; });
+  })();
+
+  // ---- game state ----
+  var state = 'ready'; // ready | play | over
+  var t = 0, score = 0, combo = 0, speed = 20, spawnT = 0.6, px = 0, tx = 0, scroll = 0, shake = 0;
+  var walls = [], orbs = [];
+  var keys = { left: false, right: false };
+  var lastHud = { s: -1, m: -1 };
+
+  function disposeWall(w) { scene.remove(w.mesh); w.mesh.geometry.dispose(); w.edge.geometry.dispose(); }
+  function disposeOrb(o) { scene.remove(o.mesh); }
+
+  function reset() {
+    var i;
+    for (i = 0; i < walls.length; i++) disposeWall(walls[i]);
+    for (i = 0; i < orbs.length; i++) disposeOrb(orbs[i]);
+    walls = []; orbs = [];
+    t = 0; score = 0; combo = 0; speed = 20; spawnT = 0.6; px = 0; tx = 0; shake = 0;
+    ship.visible = true;
+  }
+
+  function mult() { return 1 + Math.min(4, Math.floor(combo / 3)); }
+
+  function addWall(x0, x1, d, h) {
+    var w = x1 - x0;
+    if (w < 0.3) return;
+    var geo = new THREE.BoxGeometry(w, h, d);
+    var mesh = new THREE.Mesh(geo, wallMat);
+    var edge = new THREE.LineSegments(new THREE.EdgesGeometry(geo), wallEdgeMat);
+    mesh.add(edge);
+    mesh.position.set((x0 + x1) / 2, h / 2, SPAWN_Z);
+    scene.add(mesh);
+    walls.push({ x0: x0, x1: x1, z: SPAWN_Z, d: d, mesh: mesh, edge: edge, passed: false });
+  }
+
+  function spawn() {
+    var gate = t > 12 && Math.random() < 0.25;
+    var d = 1.1 + Math.random() * 0.5, h = 1.3;
+    if (gate) {
+      // a gate always leaves room for the chosen ship plus a margin
+      var gapW = Math.max(2 * cur.r + 2.4, 8 - t * 0.04);
+      var gx = -HALF + Math.random() * (HALF * 2 - gapW);
+      addWall(-HALF, gx, d, h);
+      addWall(gx + gapW, HALF, d, h);
+    } else {
+      var w = 2 + Math.random() * 3.6;
+      var x0 = -HALF + Math.random() * (HALF * 2 - w);
+      addWall(x0, x0 + w, d, h);
+    }
+    if (Math.random() < 0.5) {
+      var m = new THREE.Mesh(orbGeo, orbMat);
+      m.add(new THREE.Mesh(haloGeo, haloMat));
+      var ox = -HALF + 0.9 + Math.random() * (HALF * 2 - 1.8);
+      m.position.set(ox, 0.9, SPAWN_Z - 4 - Math.random() * 4);
+      scene.add(m);
+      orbs.push({ x: ox, z: m.position.z, r: 0.46, mesh: m, ph: Math.random() * 6, missed: false });
+    }
+    spawnT = Math.max(0.32, 0.95 - t * 0.011);
+  }
+
+  function die() {
+    state = 'over';
+    ship.visible = false;
+    shake = 0.45;
+    burst(px, 0.5, 0, cur.color, 90, 9);
+    burst(px, 0.5, 0, COL.magenta, 50, 7);
+    beep(220, 0.5, 'sawtooth', 0.08, 40);
+    try { if (navigator.vibrate) navigator.vibrate(80); } catch (e) {}
+    var s = Math.floor(score);
+    var isBest = s > best;
+    if (isBest) { best = s; saveBest(); elBest.textContent = best; }
+    elFinal.textContent = s;
+    elNewBest.textContent = isBest && s > 0 ? 'New best' : '';
+    var secs = Math.floor(t);
+    elNote.textContent = cur.name + ' lasted ' + secs + ' second' + (secs === 1 ? '' : 's') + (isBest ? '.' : '. Best is ' + best + '.');
+    setTimeout(function () { if (state === 'over') elOver.hidden = false; }, 700);
+  }
+
+  function update(dt) {
+    t += dt;
+    speed = 19 + Math.min(t, 70) * 0.5;
+    scroll += speed * dt;
+
+    var L = lim();
+    var dir = (keys.right ? 1 : 0) - (keys.left ? 1 : 0);
+    if (dir) tx = clamp(tx + dir * cur.keySpd * dt, -L, L);
+    px += (tx - px) * Math.min(1, dt * cur.steer);
+    px = clamp(px, -L, L);
+
+    score += dt * 9 * mult();
+
+    spawnT -= dt;
+    if (spawnT <= 0) spawn();
+
+    var i, w, o, R = cur.r;
+    for (i = walls.length - 1; i >= 0; i--) {
+      w = walls[i];
+      w.z += speed * dt;
+      w.mesh.position.z = w.z;
+      // circle (ship) vs rectangle (wall) in the floor plane
+      var cx = clamp(px, w.x0, w.x1), cz = clamp(0, w.z - w.d / 2, w.z + w.d / 2);
+      var dx = px - cx, dz = 0 - cz;
+      if (dx * dx + dz * dz < R * R) { die(); return; }
+      if (!w.passed && w.z - w.d / 2 > 0) {
+        w.passed = true;
+        var gap = px < w.x0 ? w.x0 - px : (px > w.x1 ? px - w.x1 : 0);
+        // gap is measured from the ship's centre; skimming means the hull passes within driftWin of the wall
+        if (gap > 0 && gap - R < cur.driftWin - 0.62) {
+          combo++;
+          var bonus = Math.round(15 * mult() * cur.driftMul);
+          score += bonus;
+          floater(px, 0, 'DRIFT +' + bonus, COL.magenta);
+          burst(px, 0.5, 0, COL.magenta, 14, 5);
+          beep(660, 0.12, 'square', 0.04, 990);
+        }
+      }
+      if (w.z > camZ + 4) { disposeWall(w); walls.splice(i, 1); }
+    }
+    for (i = orbs.length - 1; i >= 0; i--) {
+      o = orbs[i];
+      o.z += speed * dt;
+      o.mesh.position.z = o.z;
+      var pulse = 1 + Math.sin(performance.now() / 160 + o.ph) * 0.12;
+      o.mesh.scale.setScalar(pulse);
+      var ddx = px - o.x, ddz = 0 - o.z;
+      var rr = R + o.r + cur.reach;
+      if (ddx * ddx + ddz * ddz < rr * rr) {
+        combo++;
+        var p2 = Math.round(25 * mult());
+        score += p2;
+        floater(o.x, o.z, '+' + p2, COL.amber);
+        burst(o.x, 0.9, o.z, COL.amber, 26, 5);
+        beep(880 + Math.min(combo, 12) * 40, 0.1, 'triangle', 0.06);
+        disposeOrb(o); orbs.splice(i, 1);
+      } else {
+        if (!o.missed && o.z > 1.8) { o.missed = true; combo = 0; }
+        if (o.z > camZ + 4) { disposeOrb(o); orbs.splice(i, 1); }
+      }
+    }
+
+    // engine trail
+    emit(px + (Math.random() - 0.5) * 0.3, 0.45, 1.1 * (R / 0.62), (Math.random() - 0.5) * 0.8, 0.3, speed * 0.55, 0.32, cur.color);
+  }
+
+  // camera eases between the menu view (close to the ship) and the chase view
+  var cam = { x: 0, y: 2, z: 6.5, lx: 0, ly: 0.45, lz: 0 };
+  function render(now, dt) {
+    var menu = state === 'ready';
+    var bank = clamp((tx - px) * 0.35, -0.55, 0.55);
+    ship.position.x = px;
+    ship.rotation.z = menu ? 0 : -bank;
+    if (menu) {
+      ship.rotation.y = now / 1300;
+      ship.position.y = 0.45 + Math.sin(now / 600) * 0.08;
+    } else {
+      ship.rotation.y += (-bank * 0.4 - ship.rotation.y) * Math.min(1, dt * 6);
+      ship.position.y = 0.45;
+    }
+
+    crossLines.position.z = scroll % SPACING;
+    pylonGroup.position.z = scroll % PYL;
+
+    var gx = px * 0.4, gy = camY, gz = camZ, glx = px * 0.2, gly = 0.5, glz = -14;
+    var tx_ = menu ? 0 : gx, ty_ = menu ? menuY : gy, tz_ = menu ? menuZ : gz;
+    var tlx = menu ? 0 : glx, tly = menu ? 0.45 : gly, tlz = menu ? 0 : glz;
+    var k = Math.min(1, dt * (menu ? 5 : 3.2));
+    cam.x += (tx_ - cam.x) * k; cam.y += (ty_ - cam.y) * k; cam.z += (tz_ - cam.z) * k;
+    cam.lx += (tlx - cam.lx) * k; cam.ly += (tly - cam.ly) * k; cam.lz += (tlz - cam.lz) * k;
+
+    var sx = 0, sy = 0;
+    if (shake > 0) { shake = Math.max(0, shake - dt); sx = (Math.random() - 0.5) * shake * 1.2; sy = (Math.random() - 0.5) * shake * 0.8; }
+    camera.position.set(cam.x + sx, cam.y + sy, cam.z);
+    camera.lookAt(cam.lx, cam.ly, cam.lz);
+    renderer.render(scene, camera);
+  }
+
+  function hud() {
+    var s = Math.floor(score), m = mult();
+    if (s !== lastHud.s) { elScore.textContent = s; lastHud.s = s; }
+    if (m !== lastHud.m) {
+      elMult.textContent = 'x' + m;
+      elMult.className = 'mult' + (m === 1 ? ' off' : '');
+      lastHud.m = m;
+    }
+  }
+
+  // ---- loop ----
+  var last = 0;
+  function frame(now) {
+    var dt = Math.min(0.05, (now - last) / 1000 || 0);
+    last = now;
+    if (state === 'play') {
+      update(dt);
+    } else if (state === 'ready') {
+      scroll += 14 * dt;
+      px = 0; tx = 0;
+    }
+    updateParticles(dt);
+    render(now, dt);
+    hud();
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+
+  // ---- input ----
+  var dragging = false, sx0 = 0, stx = 0;
+  function trackX(e) {
+    var r = field.getBoundingClientRect(), L = lim();
+    return clamp(((e.clientX - r.left) / W - 0.5) * 2 * HALF * 1.1, -L, L);
+  }
+  cv.addEventListener('pointerdown', function (e) {
+    if (state !== 'play') return;
+    try { cv.setPointerCapture(e.pointerId); } catch (err) {}
+    dragging = true; sx0 = e.clientX; stx = tx;
+  });
+  cv.addEventListener('pointermove', function (e) {
+    if (state !== 'play') return;
+    var L = lim();
+    if (dragging) {
+      tx = clamp(stx + ((e.clientX - sx0) / W) * HALF * 2.6, -L, L);
+    } else if (e.pointerType === 'mouse') {
+      tx = trackX(e);
+    }
+  });
+  function endDrag() { dragging = false; }
+  cv.addEventListener('pointerup', endDrag);
+  cv.addEventListener('pointercancel', endDrag);
+  window.addEventListener('keydown', function (e) {
+    if (state === 'ready' && !elStart.hidden) {
+      if (e.key === 'ArrowLeft') { selectShip(idx - 1); return; }
+      if (e.key === 'ArrowRight') { selectShip(idx + 1); return; }
+    }
+    if (e.key === 'ArrowLeft' || e.key === 'a') keys.left = true;
+    if (e.key === 'ArrowRight' || e.key === 'd') keys.right = true;
+    if ((e.key === 'Enter' || e.key === ' ') && state !== 'play' && document.activeElement && document.activeElement.tagName !== 'BUTTON') {
+      e.preventDefault();
+      begin();
+    }
+  });
+  window.addEventListener('keyup', function (e) {
+    if (e.key === 'ArrowLeft' || e.key === 'a') keys.left = false;
+    if (e.key === 'ArrowRight' || e.key === 'd') keys.right = false;
+  });
+
+  function begin() {
+    ensureAudio();
+    reset();
+    // bring the menu spin angle back into range so the ship turns smoothly to face forward
+    var TAU = Math.PI * 2;
+    var ry = ((ship.rotation.y % TAU) + TAU) % TAU;
+    ship.rotation.y = ry > Math.PI ? ry - TAU : ry;
+    dragging = false;
+    lastHud.s = -1; lastHud.m = -1;
+    elStart.hidden = true;
+    elOver.hidden = true;
+    state = 'play';
+    beep(520, 0.15, 'triangle', 0.05, 780);
+  }
+  function toMenu() {
+    reset();
+    elOver.hidden = true;
+    elStart.hidden = false;
+    lastHud.s = -1; lastHud.m = -1;
+    state = 'ready';
+  }
+  playBtn.addEventListener('click', begin);
+  document.getElementById('againBtn').addEventListener('click', begin);
+  document.getElementById('changeBtn').addEventListener('click', toMenu);
+})();
+</script>
