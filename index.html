@@ -269,7 +269,9 @@ button:disabled { opacity: 0.4; cursor: default; }
     { name: 'Phantom', role: 'Drifter', color: '#cfe8ff', steer: 16, keySpd: 13, r: 0.62, reach: 0.35, driftWin: 2.6, driftMul: 1.6,
       stats: [4, 3, 3, 5], trait: 'A wide drift window and 1.6x drift points. Skim the walls for big scores.' },
     { name: 'E46', role: 'Drift car', color: '#8fb9a8', steer: 19, keySpd: 14, r: 0.74, reach: 0.3, driftWin: 2.3, driftMul: 1.3,
-      stats: [4, 2, 2, 4], trait: 'Rear-wheel-drive street legend. Sharp steering and 1.3x drift points, but it is a big car.' }
+      stats: [4, 2, 2, 4], trait: 'Rear-wheel-drive street legend. Sharp steering and 1.3x drift points, but it is a big car.' },
+    { name: 'Special Car', role: 'Off-road buggy', color: '#ff5a2a', steer: 17, keySpd: 13, r: 0.72, reach: 0.9, driftWin: 1.8, driftMul: 1.15,
+      stats: [4, 3, 4, 3], trait: 'A caged race buggy on big knobby tyres. Grabs orbs from further away and handles well.' }
   ];
   var STAT_LABELS = ['Handling', 'Compact', 'Orb reach', 'Drift'];
   var idx = 0;
@@ -426,6 +428,39 @@ button:disabled { opacity: 0.4; cursor: default; }
       part(new THREE.ConeGeometry(0.75, 1.1, 4), c, { rot: [-HP, 0, Math.PI / 4], pos: [0, 0.05, -1.25], sc: [1, 1, 0.7] });
       part(new THREE.CylinderGeometry(0.28, 0.28, 1.6, 8), c, { rot: [HP, 0, 0], pos: [1.05, 0, 0.5] });
       part(new THREE.CylinderGeometry(0.28, 0.28, 1.6, 8), c, { rot: [HP, 0, 0], pos: [-1.05, 0, 0.5] });
+    } else if (cur.name === 'Special Car') {
+      // open-wheel race buggy: low body, white roof on a wire cage, driver in a white helmet
+      part(new THREE.BoxGeometry(1.0, 0.24, 1.9), c, { pos: [0, 0, 0.1] });
+      part(new THREE.BoxGeometry(0.9, 0.2, 0.85), c, { pos: [0, 0.08, -0.95] });
+      part(new THREE.BoxGeometry(0.5, 0.28, 0.4), 0xd8202a, { pos: [0, 0.26, 0.38], noEdge: true });
+      var helmet = new THREE.Mesh(new THREE.SphereGeometry(0.17, 12, 10), new THREE.MeshBasicMaterial({ color: 0xffffff }));
+      helmet.position.set(0, 0.5, 0.3);
+      ship.add(helmet); shipParts.push(helmet);
+      part(new THREE.BoxGeometry(0.96, 0.05, 0.95), 0xeef2f8, { pos: [0, 0.78, 0.12] });
+      var cage = new THREE.LineSegments(
+        new THREE.EdgesGeometry(new THREE.BoxGeometry(0.92, 0.62, 0.95)),
+        new THREE.LineBasicMaterial({ color: 0xcfd6e8 })
+      );
+      cage.position.set(0, 0.47, 0.12);
+      ship.add(cage); shipParts.push(cage);
+      var tyrePos = [[0.64, -0.04, -0.78], [-0.64, -0.04, -0.78], [0.64, -0.04, 0.82], [-0.64, -0.04, 0.82]];
+      for (var ti = 0; ti < 4; ti++) {
+        part(new THREE.CylinderGeometry(0.3, 0.3, 0.3, 14), 0x05060a, { rot: [0, 0, HP], pos: tyrePos[ti] });
+        part(new THREE.CylinderGeometry(0.15, 0.15, 0.32, 10), 0xaab4c8, { rot: [0, 0, HP], pos: tyrePos[ti], noEdge: true });
+      }
+      part(new THREE.BoxGeometry(0.14, 0.1, 0.1), 0xff7a8a, { pos: [0.58, 0.42, -0.5], noEdge: true });
+      part(new THREE.BoxGeometry(0.14, 0.1, 0.1), 0xff7a8a, { pos: [-0.58, 0.42, -0.5], noEdge: true });
+      part(new THREE.BoxGeometry(0.06, 0.02, 0.55), 0xffe34a, { pos: [0.3, 0.205, -0.95], rot: [0, 0.18, 0], noEdge: true });
+      part(new THREE.BoxGeometry(0.06, 0.02, 0.55), 0xffe34a, { pos: [-0.3, 0.205, -0.95], rot: [0, -0.18, 0], noEdge: true });
+      var cv1 = document.createElement('canvas'); cv1.width = 128; cv1.height = 128;
+      var g1 = cv1.getContext('2d');
+      g1.fillStyle = '#ffffff'; g1.fillRect(0, 0, 128, 128);
+      g1.fillStyle = '#10163a'; g1.font = 'bold 104px sans-serif'; g1.textAlign = 'center'; g1.textBaseline = 'middle';
+      g1.fillText('1', 64, 70);
+      var plate = new THREE.Mesh(new THREE.PlaneGeometry(0.42, 0.42), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(cv1) }));
+      plate.rotation.x = -HP;
+      plate.position.set(0, 0.215, -0.95);
+      ship.add(plate); shipParts.push(plate);
     } else if (cur.name === 'E46') {
       // sedan seen from behind-above: long hood at the front (-z), cabin set back, short tail
       part(new THREE.BoxGeometry(1.1, 0.3, 2.5), c, { pos: [0, 0, 0] });
